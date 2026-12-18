@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HD Status Uploader</title>
+<script type="importmap">
+{ "imports": {
+  "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs",
+  "mb-aac": "https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.8/dist/bundles/mediabunny-aac-encoder.min.mjs"
+} }
+</script>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa1b2; --wa:#25d366; --fb:#1877f2; --acc:var(--wa); --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  body.fb { --acc:var(--fb); }
+  .wrap { max-width:820px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .toggle { display:flex; gap:8px; }
+  .toggle button { flex:1; padding:12px; border-radius:10px; border:1px solid var(--line); background:transparent; color:var(--text); font-size:15px; cursor:pointer; }
+  .toggle button.on { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  label.row { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:14px; flex-wrap:wrap; }
+  input[type=number] { width:90px; padding:8px; border-radius:8px; border:1px solid var(--line); background:#0c0e12; color:var(--text); font-size:15px; }
+  .hint { color:var(--muted); font-size:13px; margin-top:8px; line-height:1.5; }
+  #drop { border:2px dashed var(--line); border-radius:14px; padding:34px 16px; text-align:center; cursor:pointer; transition:.15s; }
+  #drop.over { border-color:var(--acc); background:rgba(255,255,255,.03); }
+  #drop b { display:block; font-size:17px; margin-bottom:6px; }
+  .btn { padding:10px 16px; border-radius:10px; border:0; background:var(--acc); color:#fff; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-block; }
+  .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .item { display:flex; gap:12px; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+  .item:first-child { border-top:0; }
+  .thumb { width:64px; height:64px; border-radius:8px; background:#000; object-fit:cover; flex:none; }
+  .info { flex:1; min-width:0; }
+  .name { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta { font-size:12px; color:var(--muted); margin-top:3px; }
+  .meta .ok { color:var(--acc); } .meta .err { color:var(--bad); }
+  .bar { height:6px; background:#0c0e12; border-radius:4px; margin-top:6px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--acc); transition:width .2s; }
+  .actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  .warn { background:#3a2a10; border:1px solid #6b4b14; color:#ffd58a; padding:10px 12px; border-radius:10px; font-size:13px; display:none; margin-bottom:14px; }
+  footer { color:var(--muted); font-size:12px; text-align:center; margin-top:24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>HD Status Uploader</h1>
+  <p class="sub">Photos / videos WhatsApp Status, Facebook walata quality eka nathi nowenna hariyata hadala denawa. Okkoma wenne oyage browser eke athule. Kisima file ekak upload wenne naha.</p>
+
+  <div class="warn" id="warn"></div>
+
+  <div class="card">
+    <div class="toggle">
+      <button id="pWA" class="on">WhatsApp Status</button>
+      <button id="pFB">Facebook</button>
+    </div>
+    <label class="row">
+      <input type="checkbox" id="limitOn" checked>
+      Video size limit eka:
+      <input type="number" id="limitMB" min="1" max="500" step="1" value="10"> MB
+    </label>
+    <div class="hint" id="pHint"></div>
+  </div>
+
+  <div class="card">
+    <div id="drop">
+      <b>Photos / videos methanata drag karanna</b>
+      <span class="hint">nathnam methana click karala select karanna (eka parata godak ewa danna puluwan)</span>
+      <input type="file" id="file" accept="image/*,video/*" multiple hidden>
+    </div>
+  </div>
+
+  <div class="card" id="listCard" style="display:none">
+    <div id="list"></div>
+    <div class="actions">
+      <button class="btn" id="dlAll" disabled>Okkoma download karanna</button>
+      <button class="btn ghost" id="clear">Clear karanna</button>
+    </div>
+  </div>
+
+  <footer>Videos: H.264 + AAC MP4 &middot; Photos: JPEG 92% &middot; Kawadawath upscale karanne naha</footer>
+</div>
+
+<script type="module">
+import { Input, Output, ALL_FORMATS, BlobSource, BufferTarget, Mp4OutputFormat, Conversion, Quality, canEncodeAudio, canEncodeVideo } from 'mediabunny';
+
+const $ = id => document.getElementById(id);
+const PRESETS = {
+  wa: {
+    name: 'WhatsApp', imgFit: 'status', audioKbps: 96, limit: 10, limitOn: true,
+    hint: 'WhatsApp Status: photo 1080×1920 athule, video 1080p/720p. Video eka MB 10 ta aduwen enna hadanawa (Status ekata yawanna puluwan wenna). Video eka digai nam (60s wadi) Status eka eka kalli walata kapanawa.'
+  },
+  fb: {
+    name: 'Facebook', imgFit: 'long2048', audioKbps: 128, limit: 100, limitOn: false,
+    hint: 'Facebook: photo eke diga paththa 2048px, video 1080p high quality. Size limit ekak one nam uda tick karanna. Upload karaddi FB app eke "Upload HD" on karanna.'
+  }
+};
+let platform = 'wa';
+const jobs = [];
+let busy = false;
+
+// ---- platform toggle ----
+function setPlatform(p) {
+  platform = p;
+  document.body.classList.toggle('fb', p === 'fb');
+  $('pWA').classList.toggle('on', p === 'wa');
+  $('pFB').classList.toggle('on', p === 'fb');
+  $('limitOn').checked = PRESETS[p].limitOn;
+  $('limitMB').value = PRESETS[p].limit;
+  $('pHint').textContent = PRESETS[p].hint;
+}
+$('pWA').onclick = () => setPlatform('wa');
+$('pFB').onclick = () => setPlatform('fb');
+setPlatform('wa');
+
+// ---- browser support ----
+const warn = msg => { $('warn').style.display = 'block'; $('warn').innerHTML = msg; };
+if (!('VideoEncoder' in window)) warn('Me browser eke video convert karanna support naha. Chrome / Edge (aluth version) eken open karanna. Photos nam wada karanawa.');
+let aacReady = (async () => {
+  try {
+    if (!(await canEncodeAudio('aac'))) {
+      const { registerAacEncoder } = await import('mb-aac');
+      registerAacEncoder();
+    }
+  } catch (e) { console.warn('AAC setup', e); }
+})();
+
+// ---- drop zone ----
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+$('file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+
+$('clear').onclick = () => {
+  if (busy) return;
+  jobs.forEach(j => { if (j.url) URL.revokeObjectURL(j.url); if (j.thumbUrl) URL.revokeObjectURL(j.thumbUrl); });
+  jobs.length = 0; $('list').innerHTML = ''; $('listCard').style.display = 'none'; $('dlAll').disabled = true;
+};
+$('dlAll').onclick = async () => {
+  for (const j of jobs) if (j.url) { j.dl.click(); await new Promise(r => setTimeout(r, 400)); }
+};
+
+const fmtMB = b => (b / 1048576).toFixed(b < 10485760 ? 2 : 1) + ' MB';
+
+function addFiles(list) {
+  const files = [...list].filter(f => f.type.startsWith('image/') || f.type.startsWith('video/') || /\.(mov|mkv|mp4|webm|heic)$/i.test(f.name));
+  if (!files.length) return;
+  $('listCard').style.display = 'block';
+  for (const file of files) {
+    const isVideo = file.type.startsWith('video/') || /\.(mov|mkv|mp4|webm)$/i.test(file.name);
+    const el = document.createElement('div'); el.className = 'item';
+    const thumbUrl = URL.createObjectURL(file);
+    el.innerHTML = `${isVideo ? `<video class="thumb" muted preload="metadata" src="${thumbUrl}#t=0.5"></video>` : `<img class="thumb" src="${thumbUrl}">`}
+      <div class="info"><div class="name"></div><div class="meta">Inna... (${fmtMB(file.size)})</div><div class="bar"><i></i></div></div>
+      <a class="btn" style="display:none">Download</a>`;
+    el.querySelector('.name').textContent = file.name;
+    $('list').appendChild(el);
+    jobs.push({ file, isVideo, el, thumbUrl, platform, limitOn: $('limitOn').checked, limitMB: +$('limitMB').value || 10,
+      meta: el.querySelector('.meta'), bar: el.querySelector('.bar i'), dl: el.querySelector('a') });
+  }
+  runQueue();
+}
+
+async function runQueue() {
+  if (busy) return; busy = true;
+  for (const j of jobs) {
+    if (j.done) continue;
+    j.done = true;
+    try {
+      const out = j.isVideo ? await doVideo(j) : await doImage(j);
+      j.url = URL.createObjectURL(out.blob);
+      j.dl.href = j.url; j.dl.download = out.name; j.dl.style.display = 'inline-block';
+      j.bar.style.width = '100%';
+      j.meta.innerHTML = `<span class="ok">Hari!</span> ${fmtMB(j.file.size)} → <b>${fmtMB(out.blob.size)}</b> · ${out.desc}`;
+    } catch (e) {
+      console.error(e);
+      j.meta.innerHTML = `<span class="err">Awulak giya:</span> ${String(e.message || e).slice(0, 160)}`;
+    }
+  }
+  busy = false;
+  $('dlAll').disabled = !jobs.some(j => j.url);
+}
+
+const baseName = n => n.replace(/\.[^.]+$/, '');
+const even = n => Math.max(2, Math.round(n / 2) * 2);
+
+// ---- size math (never upscale) ----
+function fitBox(w, h, maxW, maxH) {
+  const s = Math.min(1, maxW / w, maxH / h);
+  return [w * s, h * s];
+}
+function imageTarget(w, h, p) {
+  if (p === 'wa') {
+    // portrait -> 1080x1920 box, landscape -> 1920x1080 box
+    return h >= w ? fitBox(w, h, 1080, 1920) : fitBox(w, h, 1920, 1080);
+  }
+  return fitBox(w, h, 2048, 2048);
+}
+
+// ---- images ----
+async function doImage(j) {
+  j.meta.textContent = 'Photo eka hadanawa...';
+  let bmp;
+  try { bmp = await createImageBitmap(j.file, { imageOrientation: 'from-image' }); }
+  catch { throw new Error('Me photo format eka browser eke open karanna baha (HEIC nam JPG walata harawanna).'); }
+  let [tw, th] = imageTarget(bmp.width, bmp.height, j.platform).map(Math.round);
+  // step down by halves for sharper result
+  let src = bmp, sw = bmp.width, sh = bmp.height;
+  while (sw / 2 >= tw && sh / 2 >= th) {
+    const c = new OffscreenCanvas(Math.round(sw / 2), Math.round(sh / 2));
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height);
+    src = c; sw = c.width; sh = c.height;
+  }
+  const c = new OffscreenCanvas(tw, th);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, tw, th); // PNG transparent -> white
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, 0, 0, tw, th);
+  bmp.close?.();
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+  return { blob, name: `${baseName(j.file.name)}_${j.platform === 'wa' ? 'WA' : 'FB'}.jpg`, desc: `${tw}×${th} JPEG` };
+}
+
+// ---- videos ----
+function planVideo(srcW, srcH, duration, j) {
+  const preset = PRESETS[j.platform];
+  let audio = preset.audioKbps * 1000;
+  const caps = { 1080: 6_000_000, 720: 3_500_000, 540: 1_800_000 };
+  let vBitrate;
+  if (j.limitOn) {
+    const totalBits = j.limitMB * 1_000_000 * 8 * 0.92; // 8% safety for MP4 overhead
+    let perSec = totalBits / duration;
+    if (perSec - audio < 600_000) audio = 64_000;   // tight budget: smaller audio
+    vBitrate = perSec - audio;
+  } else {
+    vBitrate = j.platform === 'fb' ? 8_000_000 : 6_000_000;
+  }
+  // choose resolution by available bitrate: low bitrate looks better at 720p
+  let tier = vBitrate >= 2_500_000 ? 1080 : vBitrate >= 1_000_000 ? 720 : 540;
+  const longMax = { 1080: 1920, 720: 1280, 540: 960 }[tier];
+  const shortMax = tier;
+  const portrait = srcH >= srcW;
+  let [w, h] = portrait ? fitBox(srcW, srcH, shortMax, longMax) : fitBox(srcW, srcH, longMax, shortMax);
+  w = even(w); h = even(h);
+  const actualTier = Math.min(w, h) >= 1000 ? 1080 : Math.min(w, h) >= 700 ? 720 : 540;
+  vBitrate = Math.min(vBitrate, caps[actualTier] * (j.platform === 'fb' && !j.limitOn ? 1.35 : 1));
+  vBitrate = Math.max(vBitrate, 250_000);
+  return { w, h, vBitrate: Math.round(vBitrate), audio };
+}
+
+async function encodeOnce(j, plan, fps, hasAudio) {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(j.file) });
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+  const conv = await Conversion.init({
+    input, output, tracks: 'primary',
+    video: { width: plan.w, height: plan.h, fit: 'fill', codec: 'avc', forceTranscode: true,
+             quality: new Quality({ bitrate: plan.vBitrate, bitrateMode: 'constant' }),
+             ...(fps ? { frameRate: fps } : {}) },
+    audio: hasAudio ? { codec: 'aac', forceTranscode: true, numberOfChannels: 2, sampleRate: 48000,
+             quality: new Quality({ bitrate: plan.audio }) } : { discard: true },
+  });
+  if (!conv.isValid) {
+    const r = conv.discardedTracks.map(d => d.reason).join(', ');
+    throw new Error('Me video eka convert karanna baha (' + r + ').');
+  }
+  conv.onProgress = p => { j.bar.style.width = (p * 100).toFixed(1) + '%'; };
+  await conv.execute();
+  return new Blob([output.target.buffer], { type: 'video/mp4' });
+}
+
+async function doVideo(j) {
+  if (!('VideoEncoder' in window)) throw new Error('Chrome / Edge eken open karanna.');
+  await aacReady;
+  j.meta.textContent = 'Video eka balanawa...';
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(j.file) });
+  const vt = await input.getPrimaryVideoTrack();
+  if (!vt) throw new Error('Video track ekak hambune naha.');
+  const at = await input.getPrimaryAudioTrack();
+  const srcW = await vt.getDisplayWidth(), srcH = await vt.getDisplayHeight();
+  const duration = await input.computeDuration();
+  if (!duration || !isFinite(duration)) throw new Error('Video eke duration eka kiyawanna baha.');
+  let fps = null;
+  try { const st = await vt.computePacketStats(120); if (st.averagePacketRate > 31) fps = 30; } catch {}
+
+  let plan = planVideo(srcW, srcH, duration, j);
+  if (!(await canEncodeVideo('avc', { width: plan.w, height: plan.h, bitrate: plan.vBitrate })))
+    throw new Error('Me browser eke H.264 encode karanna baha. Chrome / Edge use karanna.');
+
+  const limitBytes = j.limitMB * 1_000_000;
+  let blob;
+  let best = null, bestPlan = plan;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    j.meta.textContent = `Convert karanawa... ${plan.w}×${plan.h}, ${(plan.vBitrate / 1e6).toFixed(2)} Mbps${attempt ? ' (size eka thawa podi karanawa)' : ''}`;
+    blob = await encodeOnce(j, plan, fps, !!at);
+    if (!best || blob.size < best.size) { best = blob; bestPlan = plan; }
+    if (!j.limitOn || blob.size <= limitBytes) break;
+    // overshoot: lower bitrate; if the encoder still overshoots a lot, also shrink the picture and fps
+    const ratio = (limitBytes * 0.93) / blob.size;
+    plan = { ...plan, vBitrate: Math.max(200_000, Math.round(plan.vBitrate * ratio)) };
+    if (attempt >= 1 || ratio < 0.6) {
+      const s = Math.max(0.6, Math.sqrt(ratio));
+      plan.w = even(plan.w * s); plan.h = even(plan.h * s);
+      fps = 24;
+    }
+  }
+  blob = best; plan = bestPlan;
+  const note = j.limitOn && blob.size > limitBytes ? ' · <span class="err">limit ekata wada podi loku (video eka godak digai)</span>' : '';
+  const secs = duration >= 60 ? `${Math.floor(duration / 60)}m ${Math.round(duration % 60)}s` : `${duration.toFixed(1)}s`;
+  return { blob, name: `${baseName(j.file.name)}_${j.platform === 'wa' ? 'WA' : 'FB'}.mp4`,
+           desc: `${plan.w}×${plan.h} · ${(plan.vBitrate / 1e6).toFixed(2)} Mbps · ${secs}${note}` };
+}
+</script>
+</body>
+</html>
